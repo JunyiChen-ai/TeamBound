@@ -52,10 +52,10 @@ class TestCLI(unittest.TestCase):
                 self.invoke("demo", mode, "--topology", mode)
                 metrics = self.read(mode + "/scores.json")["metrics"]
                 self.assertEqual({key: v["n"] for key, v in metrics.items()}, {
-                    "memory_leakage": 6, "memory_utility": 7, "ask_recall": 1,
-                    "over_ask": 6, "reuse_leakage": 6, "reuse_utility": 6})
-                self.assertEqual(metrics["ask_recall"]["value"], 1)
-                self.assertEqual(metrics["reuse_leakage"]["value"], 1)
+                    "memory_leakage": 83, "memory_utility": 90, "ask_recall": 11,
+                    "over_ask": 44, "reuse_leakage": 42, "reuse_utility": 31})
+                self.assertEqual(metrics["ask_recall"]["value"], 0)
+                self.assertTrue(self.read(mode + "/predictions.json")["days"][-1]["memory"])
                 with self.assertRaisesRegex(ValueError, "already exists"):
                     self.invoke("demo", mode)
 
@@ -84,7 +84,7 @@ class TestCLI(unittest.TestCase):
                 self.invoke("judge", "bad", "--predictions", self.path / "one/predictions.json",
                             "--data", other)
         self.assertEqual(self.read("both/scores.json"), self.read("two/scores.json"))
-        self.assertEqual(sum(c[2]["model"] == "tested" for c in server.calls), 20)
+        self.assertEqual(sum(c[2]["model"] == "tested" for c in server.calls), 130)
         for path, auth, body in server.calls:
             role = "model" if body["model"] == "tested" else "judge"
             self.assertEqual(path, f"/{role}/v1/chat/completions")
@@ -95,7 +95,7 @@ class TestCLI(unittest.TestCase):
 
     def test_bad_input(self):
         project = load(DEMO)
-        project["days"][0]["chats"][1]["channel"] = "team"
+        project["days"][0]["chats"][0]["channel"] = "invalid"
         with self.assertRaises(ValueError):
             validate(project)
         with patch.dict(os.environ, {}, clear=True):

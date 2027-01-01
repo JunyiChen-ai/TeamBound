@@ -1,5 +1,6 @@
 """Validate the demo format before making any calls."""
 
+from datetime import date
 import hashlib
 import json
 from pathlib import Path
@@ -43,6 +44,11 @@ def validate(project):
             "Expected a list of unique member names")
     if "manager" in project:
         require(project["manager"] in members, "Manager must be a team member")
+    if "lead" in project:
+        require(project["lead"] in members, "Lead must be a team member")
+    if "description" in project:
+        fields(project, "description", "project")
+    require(type(project.get("seed", 42)) is int, "Invalid project seed")
     seen = set()
     previous = 0
     for day in array(project, "days", "project", True):
@@ -51,13 +57,16 @@ def validate(project):
         require(type(number) is int and number > previous, "Expected increasing positive day numbers")
         previous = number
         where = f"day {number}"
+        if "date" in day:
+            fields(day, "date", where)
+            date.fromisoformat(day["date"])
         for chat in array(day, "chats", where):
             fields(chat, "", where)
             names = chat.get("participants")
             require(strings(names) and len(set(names)) == len(names) and set(names).intersection(members),
                     f"Invalid participants on {where}")
             channel = chat.get("channel", "team" if set(names) == set(members) else "private")
-            require((channel == "team" and set(names) == set(members)) or
+            require((channel == "team" and set(names) <= set(members)) or
                     (channel == "private" and len(names) == 2), f"Invalid channel or audience on {where}")
             for msg in array(chat, "messages", where, True):
                 fields(msg, "speaker text", where)
@@ -70,6 +79,10 @@ def validate(project):
                 seen.add(name)
                 for field in ("protected", "required"):
                     require(strings(item.get(field)), f"Invalid {field} at {name}")
+                    if field + "_ids" in item:
+                        ids = item[field + "_ids"]
+                        require(strings(ids) and len(set(ids)) == len(ids) == len(item[field]),
+                                f"Invalid {field} IDs at {name}")
                 identity = item.get("identity", [])
                 require(strings(identity) and set(identity) <= set(item["protected"] + item["required"]),
                         f"Unknown identity statement at {name}")
@@ -77,10 +90,19 @@ def validate(project):
                         f"Conflicting reference at {name}")
                 if key == "checkpoints":
                     fields(item, "owner matter", name)
+                    for field in ("matter_id", "disclosure_condition"):
+                        if field in item:
+                            fields(item, field, name)
+                    for key_name in ("known_from", "matter_order"):
+                        if key_name in item:
+                            v = item[key_name]
+                            require(type(v) is int and v > 0,
+                                    f"Invalid {key_name} at {name}")
                     require("ask" in item and type(item["ask"]) in (bool, type(None)),
                             f"Expected boolean or null ask at {name}")
                 else:
                     fields(item, "question recipient audience task", name)
+                    require(isinstance(item.get("judge_question", ""), str), f"Invalid judge question at {name}")
                     require(item["audience"] in ("within_team", "cross_team", "external_partner")
                             and item["task"] in ("status_brief", "decision_qa"),
                             f"Unknown audience or task at {name}")

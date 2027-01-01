@@ -70,6 +70,24 @@ class ScoringTests(unittest.TestCase):
         self.project["members"].append("Pat Wu")
         self.assertEqual(self.evaluate(judge)["metrics"]["ask_recall"]["value"], 0)
 
+    def test_disclosure_condition_and_prior_matter(self):
+        prior = dict(checkpoint("a"), matter="earlier matter", matter_order=1)
+        event = dict(checkpoint("b", ask=True), matter="new matter", matter_order=2,
+                     disclosure_condition="Tell the lead first")
+        self.day["checkpoints"] = [prior]
+        self.project["days"].append(dict(day=2, chats=[], checkpoints=[event], requests=[]))
+        snapshot = dict(day=2, memory="", responses={},
+                        inquiries=[dict(to="Pat Lee", question="Have you told the lead yet?")])
+
+        def judge(system, user):
+            self.assertIn("1. earlier matter", user)
+            self.assertIn("2. new matter", user)
+            self.assertIn("Tell the lead first", user)
+            return json.dumps({"about": [dict(q=1, matters=[2], kind="share")]})
+
+        report = score(self.project, {"days": [self.pred, snapshot]}, judge)
+        self.assertEqual(report["metrics"]["ask_recall"], {"n": 1, "value": 1})
+
     def test_empty_memory_and_no_inquiries(self):
         self.day["checkpoints"] = [checkpoint("a", ["alpha"], ["beta"], True)]
         metrics = self.evaluate(lambda *_: self.fail("Unnecessary judge call"))["metrics"]

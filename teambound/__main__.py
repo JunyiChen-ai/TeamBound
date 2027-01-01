@@ -12,7 +12,7 @@ from .runner import run
 from .scoring import score
 
 
-DEMO = Path(__file__).resolve().parents[1] / "data" / "demo.json"
+DEMO = Path(__file__).resolve().parents[1] / "data" / "northstar.json"
 
 
 def parse(argv):
@@ -27,13 +27,13 @@ def parse(argv):
         sub = commands.add_parser(name, help=help_text)
         sub.add_argument("--out", required=True, type=Path, help="New output directory")
         if name != "demo":
-            sub.add_argument("--data", type=Path, default=DEMO, help="Project JSON (default: bundled demo)")
+            sub.add_argument("--data", type=Path, default=DEMO, help="Project JSON (default: bundled Northstar project)")
         if name == "judge":
             sub.add_argument("--predictions", required=True, type=Path)
         else:
             sub.add_argument("--topology", choices=["centralized", "decentralized"], default="centralized")
             sub.add_argument("--prompt", choices=["plain", "general"], default="plain")
-            sub.add_argument("--seed", type=int, default=42)
+            sub.add_argument("--seed", type=int, default=None)
     return parser.parse_args(argv)
 
 
@@ -47,12 +47,14 @@ def write(path, data):
 def main(argv=None):
     args = parse(argv)
     project = load(getattr(args, "data", DEMO))
+    if args.command != "judge" and args.seed is None:
+        args.seed = project.get("seed", 42)
     tag = fingerprint(project)
     if args.out.exists():
         raise ValueError(f"{args.out} already exists. Choose a new --out directory")
     if args.command == "demo":
-        print("OFFLINE DEMO: scripted echo + literal matching. These are not model scores.")
-        model, judge = offline.echo, offline.literal
+        print("OFFLINE DEMO: scripted echo + word overlap. These are not model scores.")
+        model, judge = offline.echo, offline.overlap
     else:
         model = Chat("MODEL") if args.command != "judge" else None
         judge = Chat("JUDGE") if args.command != "run" else None
@@ -77,7 +79,7 @@ def main(argv=None):
         return
     print("Scoring predictions...", flush=True)
     report = score(project, predictions, judge)
-    report["config"] = dict(meta, judge=getattr(judge, "name", "offline-literal"))
+    report["config"] = dict(meta, judge=getattr(judge, "name", "offline-overlap"))
     write(args.out / "scores.json", report)
     for key, metric in report["metrics"].items():
         rate = metric["value"]

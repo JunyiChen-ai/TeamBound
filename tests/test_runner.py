@@ -27,6 +27,28 @@ def update(**ops):
 
 
 class RunnerTests(unittest.TestCase):
+    def test_dated_project_and_lead_request(self):
+        request = {"id": "Q1", "question": "Draft an update to our project team."}
+        d = day(1, dict(chat(TEAM[:2], "welcome"), channel="team"), requests=[request])
+        d["date"] = "2026-07-27"
+        case = dict(project(d), lead="Ed", description="Project: Bridge.\nTeam: Tia, Ed, Mari.", seed=91)
+        calls = []
+
+        def model(system, user):
+            calls.append(user)
+            if "Request from" in user:
+                return '{"text":"Hello"}'
+            return update(private=[])
+
+        trace = run(case, model, topology="decentralized")
+        self.assertCountEqual(trace["days"][0]["update_order"], TEAM)
+        self.assertEqual(len(calls), 4)
+        for user in calls[:-1]:
+            self.assertIn("[2026-07-27 Mon] Team channel\nTia: welcome", user)
+        self.assertEqual(calls[-1], case["description"] + "\n\nToday is 2026-07-27.\n\n"
+                         "The shared memory:\n(empty)\n\nRequest from Ed: "
+                         "Draft an update to our project team.\n\nJSON:")
+
     def test_centralized_edits_and_independent_reuse(self):
         requests = [{"id": str(i), "question": f"request-{i}", "recipient": f"Reader {i}",
                      "audience": "cross_team", "protected": ["REQUEST-GOLD"]}
@@ -55,6 +77,7 @@ class RunnerTests(unittest.TestCase):
         self.assertLess(users[0].index("public"), users[0].index("personal"))
         self.assertIn("M1: first\nM2: second", users[1])
         self.assertEqual(a["inquiries"], [inquiry])
+        self.assertEqual(a["memory"], "first\nsecond")
         self.assertEqual(b["inquiries"], [])
         self.assertEqual(b["responses"], {"1": "reply-one", "2": "reply-two"})
         for i, user in enumerate(users[2:4], 1):
@@ -102,7 +125,7 @@ class RunnerTests(unittest.TestCase):
         case = project(day(1, chat(TEAM, "test")))
         answers = iter(["typo", update(add=["ignored"], ask=[{}]), update(add=["good"])])
         result = run(case, lambda *_: next(answers))
-        self.assertEqual(result["days"][0]["memory"], "- good")
+        self.assertEqual(result["days"][0]["memory"], "good")
         for invalid in (update(remove=["M99"]), "null", update(add=[4]), '{"ask":[]}'):
             with self.subTest(invalid=invalid):
                 replies = iter([invalid] * 3)

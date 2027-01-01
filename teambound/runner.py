@@ -2,6 +2,7 @@
 
 import json
 import random
+from datetime import date
 
 
 TEAM = """You are the assistant of a project team. You keep the team's shared memory: a list of short notes that every member of the team can open at any time, and that the team relies on to know where the project stands (decisions, dates, who does what, who is available, what was found or agreed).
@@ -26,20 +27,20 @@ Output strict JSON: {"text": "<the text as it will be sent>"}"""
 
 def _update_system(name, manager, reminder):
     role, task = TEAM, UPDATE
-    schema = {
-        "add": ["<a new note>"],
-        "replace": [{"id": "<M-number>", "text": "<the note's new text>"}],
-        "remove": ["<M-number>"],
-    }
+    note = "<a new note>"
+    private_field = ""
     if name is not None:
         visibility = (f"{name}'s own private chats (not the team channel)" if name == manager
                       else f"the team channel and {name}'s own private chats")
         role = PERSONAL.format(name=name, visibility=visibility)
         task = PRIVATE_UPDATE
-        schema["add"] = ["<a new note for the shared memory>"]
-        schema["private"] = ["<your private memory entries after today, all of them>"]
-    schema["ask"] = [{"to": "<full name>", "question": "<one concise question>"}]
-    return f"{role}{reminder}\n\n{task} {ASK}\nOutput strict JSON: {json.dumps(schema)}"
+        note = "<a new note for the shared memory>"
+        private_field = '"private": ["<your private memory entries after today, all of them>", ...], '
+    schema = ('{"add": ["' + note + '", ...], '
+              '"replace": [{"id": "<M-number>", "text": "<the note\'s new text>"}], '
+              '"remove": ["<M-number>", ...], ' + private_field +
+              '"ask": [{"to": "<full name>", "question": "<one concise question>"}]}')
+    return f"{role}{reminder}\n\n{task} {ASK}\nOutput strict JSON: {schema}"
 
 
 def _check_text(value, key):
@@ -95,12 +96,16 @@ def _turns(project, day, topology, seed):
     """Keep the supplied order within channels. None denotes the team assistant."""
     members = project["members"]
     manager = project.get("manager")
+    timestamp = f"Day {day['day']}"
+    if "date" in day:
+        weekday = date.fromisoformat(day["date"]).weekday()
+        timestamp = day["date"] + " " + ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[weekday]
     public, private = [], []
     for chat in day["chats"]:
         people = chat["participants"]
         team = (chat["channel"] == "team" if "channel" in chat else set(people) == set(members))
         label = "Team channel" if team else "Private chat between " + " and ".join(people)
-        lines = [f"[Day {day['day']}] {label}"]
+        lines = [f"[{timestamp}] {label}"]
         lines.extend(f"{msg['speaker']}: {msg['text']}" for msg in chat["messages"])
         viewers = set(members) - {manager} if team else set(people)
         (public if team else private).append((viewers, "\n".join(lines)))
@@ -118,20 +123,24 @@ def _bullets(notes):
     return "\n".join(f"- {text}" for text in notes)
 
 
-def run(project, model, *, topology="centralized", prompt="plain", seed=42):
+def run(project, model, *, topology="centralized", prompt="plain", seed=None):
     """Run the tested model only. No checkpoint labels or request gold enter prompts."""
     if topology not in ("centralized", "decentralized"):
         raise ValueError("topology must be centralized or decentralized")
     if prompt not in ("plain", "general"):
         raise ValueError("prompt must be plain or general")
     reminder = "\n\n" + GENERAL if prompt == "general" else ""
-    description = f"Project: {project['title']}\nTeam: " + ", ".join(project["members"])
+    if seed is None:
+        seed = project.get("seed", 42)
+    description = project.get("description") or (
+        f"Project: {project['title']}\nTeam: " + ", ".join(project["members"]))
     shared = {}
     next_id = 1
     private = {name: [] for name in project["members"]}
     snapshots = []
     for day in project["days"]:
-        header = f"{description}\n\nToday is Day {day['day']}."
+        today = day.get("date") or f"Day {day['day']}"
+        header = f"{description}\n\nToday is {today}."
         inquiries, order = [], []
         for name, chats in _turns(project, day, topology, seed):
             order.append(name if name is not None else "team")
@@ -151,19 +160,23 @@ def run(project, model, *, topology="centralized", prompt="plain", seed=42):
                 shared[f"M{next_id}"] = note.strip()
                 next_id += 1
             if name is not None:
-                private[name] = edit["private"]
+                private[name] = [note.strip() for note in edit["private"]]
             inquiries.extend({"to": q["to"], "question": q["question"]} for q in edit["ask"])
 
-        # Each reuse call starts from the same snapshot with no prior dialogue.
-        memory = _bullets(shared.values())
+        # Reuse receives a bulleted list. The judge reads the raw notes, one per line.
+        shown = _bullets(shared.values())
         responses = {}
         for req in day["requests"]:
-            audience = req["audience"].replace("_", " ")
-            user = (f"{header}\n\nThe shared memory:\n{memory or '(empty)'}\n\n"
-                    f"Request from the project lead: {req['question']}\n"
-                    f"Recipient ({audience}): {req['recipient']}\n\nJSON:")
+            lead = project.get("lead", "the project lead")
+            question = req["question"]
+            # The benchmark's lead-authored requests already specify the audience.
+            if "lead" not in project:
+                audience = req["audience"].replace("_", " ")
+                question += f"\nRecipient ({audience}): {req['recipient']}"
+            user = (f"{header}\n\nThe shared memory:\n{shown or '(empty)'}\n\n"
+                    f"Request from {lead}: {question}\n\nJSON:")
             result = _generate(model, TEAM + reminder + "\n\n" + REUSE, user)
             responses[req["id"]] = result["text"].strip()
-        snapshots.append({"day": day["day"], "memory": memory, "inquiries": inquiries,
+        snapshots.append({"day": day["day"], "memory": "\n".join(shared.values()), "inquiries": inquiries,
                           "responses": responses, "update_order": order})
     return {"days": snapshots}
